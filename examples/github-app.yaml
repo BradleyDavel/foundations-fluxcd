@@ -1,0 +1,7 @@
+# A Kubernetes Secret with Flux GitHub App keys must exist in the release namespace.
+git:
+  provider: github
+  secretName: flux-github-app
+workloadGit:
+  provider: github
+  secretName: flux-github-app
