@@ -1,0 +1,73 @@
+# Optional values for the fluxcd controller release.
+# Requires External Secrets Operator and a configured ClusterSecretStore.
+extraObjects:
+  - apiVersion: external-secrets.io/v1
+    kind: ExternalSecret
+    metadata:
+      name: flux-web-config
+      namespace: flux-system
+    spec:
+      refreshInterval: 10m
+      secretStoreRef:
+        kind: ClusterSecretStore
+        name: secret-store
+      target:
+        name: flux-web-config
+        creationPolicy: Owner
+        template:
+          engineVersion: v2
+          data:
+            config.yaml: |
+              apiVersion: web.fluxcd.controlplane.io/v1
+              kind: Config
+              spec:
+                baseURL: https://flux.internal.example.com
+                authentication:
+                  type: OAuth2
+                  oauth2:
+                    provider: OIDC
+                    issuerURL: https://sso.example.com
+                    clientID: fluxcd
+                    clientSecret: {{ `{{ .clientSecret | toJson }}` }}
+                    scopes: [openid, profile, email, groups, offline_access]
+      data:
+        - secretKey: clientSecret
+          remoteRef:
+            key: flux-web-oidc
+            property: CLIENT_SECRET
+
+  # The predefined Flux Web UI user role grants broad read-only cluster access.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: flux-web-readers
+    subjects:
+      - kind: Group
+        name: example-readers
+        apiGroup: rbac.authorization.k8s.io
+    roleRef:
+      kind: ClusterRole
+      name: flux-web-user
+      apiGroup: rbac.authorization.k8s.io
+
+  # The community Flux chart restricts ingress to pods in flux-system.
+  # Replace the example CIDR with the ALB subnet CIDR(s).
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: flux-web-alb
+      namespace: flux-system
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: flux-operator
+          app.kubernetes.io/instance: fluxcd-web
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - ipBlock:
+                cidr: 10.0.0.0/16
+          ports:
+            - protocol: TCP
+              port: 9080

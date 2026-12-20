@@ -1,0 +1,75 @@
+# Set repoURL to the Git repository containing the apps chart.
+repoURL: https://github.com/example-org/gitops.git
+path: apps
+targetRevision: main
+region: ""
+# Filtering an existing release removes stacks outside the selection.
+selectedEnvironment: all
+sourceInterval: 1m
+interval: 5m
+
+# Git authentication for parent sources and default workload sources.
+git:
+  provider: generic
+  secretName: ""
+workloadGit: {}
+
+rootSyncPolicy:
+  automated: true
+  prune: true
+  selfHeal: true
+
+workloadSyncPolicy:
+  automated: true
+  prune: true
+  selfHeal: true
+
+retry:
+  limit: 2
+
+externalSecrets:
+  apiVersion: external-secrets.io/v1
+  storeName: ""
+  storeKind: ClusterSecretStore
+  refreshInterval: 10m
+
+repositoryCredentials:
+  enabled: false
+  name: flux-github-app
+  remoteKey: ""
+  properties:
+    githubAppID: GITHUB_APP_ID
+    githubAppInstallationID: GITHUB_APP_INSTALLATION_ID
+    githubAppPrivateKey: GITHUB_APP_PRIVATE_KEY
+
+notifications:
+  enabled: false
+  name: flux-slack
+  secretName: flux-slack-webhook
+  environment: prod
+  remoteKey: ""
+  property: SLACK_WEBHOOK_URL
+
+# Value files are relative to the apps chart. Add regions: [west, east]
+# to limit a stack to selected regions.
+stacks:
+  - name: platform-stack
+    environment: platform
+    valueFiles:
+      - environments/platform.yaml
+  - name: dev-stack
+    environment: dev
+    valueFiles:
+      - environments/dev.yaml
+  - name: qa-stack
+    environment: qa
+    valueFiles:
+      - environments/qa.yaml
+  - name: uat-stack
+    environment: uat
+    valueFiles:
+      - environments/uat.yaml
+  - name: prod-stack
+    environment: prod
+    valueFiles:
+      - environments/prod.yaml

@@ -1,0 +1,32 @@
+repositories:
+  - name: fluxcd-community
+    url: https://fluxcd-community.github.io/helm-charts
+
+helmDefaults:
+  wait: true
+
+releases:
+  - name: fluxcd
+    namespace: flux-system
+    createNamespace: true
+    chart: fluxcd-community/flux2
+    version: "2.19.1"
+    values:
+      - server/values.yaml
+      # - examples/oidc-resources.yaml
+
+  - name: fluxcd-web
+    namespace: flux-system
+    chart: oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator
+    version: "0.64.0"
+    needs:
+      - flux-system/fluxcd
+    values:
+      - server/values.yaml
+      # - examples/oidc.yaml
+
+  - name: fluxcd-stack
+    namespace: flux-system
+    chart: ./stack
+    needs:
+      - flux-system/fluxcd

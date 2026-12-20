@@ -1,0 +1,45 @@
+# Flux controllers (community flux2 chart).
+sourceController:
+  create: true
+helmController:
+  create: true
+kustomizeController:
+  create: true
+notificationController:
+  create: true
+imageReflectionController:
+  create: false
+imageAutomationController:
+  create: false
+
+# Standalone web UI (Flux Operator chart).
+fullnameOverride: fluxcd-web
+installCRDs: true
+
+web:
+  enabled: true
+  serverOnly: true
+  serverReplicas: 1
+  ingress:
+    # Enable using examples/oidc.yaml after configuring SSO.
+    enabled: false
+    className: alb
+    annotations:
+      alb.ingress.kubernetes.io/group.name: internal-albs
+      alb.ingress.kubernetes.io/group.order: "2"
+      alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+      alb.ingress.kubernetes.io/scheme: internal
+      alb.ingress.kubernetes.io/target-type: ip
+      alb.ingress.kubernetes.io/backend-protocol: HTTP
+      alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+      alb.ingress.kubernetes.io/healthcheck-path: /
+      alb.ingress.kubernetes.io/success-codes: "200-399"
+      alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:<region>:<account-id>:certificate/<certificate-id>"
+      external-dns.alpha.kubernetes.io/hostname: flux.internal.example.com.
+    hosts:
+      - host: flux.internal.example.com
+        paths:
+          - path: /
+            pathType: Prefix
+    # The ALB terminates TLS using ACM.
+    tls: []

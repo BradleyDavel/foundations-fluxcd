@@ -1,0 +1,17 @@
+env: platform
+preprod: false
+destination:
+  namespace: platform
+applications:
+  - name: monitoring
+    repoURL: https://github.com/example-org/monitoring.git
+    path: deploy/chart
+    targetRevision: main
+    namespace: monitoring
+    valueFiles:
+      - region/uk.yaml
+    valuesObject:
+      central:
+        enabled: true
+      remote:
+        enabled: false

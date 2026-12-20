@@ -1,0 +1,21 @@
+env: prod
+preprod: false
+destination:
+  namespace: prod
+applications:
+  - name: microservice-one
+    repoURL: https://github.com/example-org/microservice-one.git
+    path: deploy/chart
+    targetRevision: main
+  - name: microservice-two
+    repoURL: https://github.com/example-org/microservice-two.git
+    path: deploy/chart
+    targetRevision: main
+  - name: worker-one
+    repoURL: https://github.com/example-org/worker-one.git
+    path: deploy/chart
+    targetRevision: main
+  - name: worker-two
+    repoURL: https://github.com/example-org/worker-two.git
+    path: deploy/chart
+    targetRevision: main

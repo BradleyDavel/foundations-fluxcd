@@ -1,0 +1,87 @@
+{{- if or (not .Values.rootSyncPolicy.prune) (not .Values.workloadSyncPolicy.prune) }}
+{{- fail "Flux Helm releases require prune: true; Helm manages resource removal on upgrades and uninstalls" }}
+{{- end }}
+{{- $selected := eq .Values.selectedEnvironment "all" }}
+{{- $names := dict }}
+{{- range .Values.stacks }}
+{{- $environment := required "Each stack needs an environment" .environment }}
+{{- $regionMatches := or (not .regions) (has $.Values.region .regions) }}
+{{- $envMatches := or (eq $.Values.selectedEnvironment "all") (eq $environment $.Values.selectedEnvironment) }}
+{{- if $envMatches }}{{ $selected = true }}{{ end }}
+{{- if and $regionMatches $envMatches }}
+{{- $name := required "Each stack needs a name" .name }}
+{{- if hasKey $names $name }}{{ fail (printf "Duplicate stack name: %s" $name) }}{{ end }}
+{{- $_ := set $names $name true }}
+{{- $path := required "Set path for the apps chart" (.path | default $.Values.path) }}
+{{- if not .valueFiles }}{{ fail "Each stack needs valueFiles relative to the apps chart" }}{{ end }}
+{{- $git := mergeOverwrite (deepCopy $.Values.git) (.git | default dict) }}
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    env: {{ $environment | quote }}
+spec:
+  interval: {{ $.Values.sourceInterval | quote }}
+  url: {{ required "Set repoURL for the apps chart" (.repoURL | default $.Values.repoURL) | quote }}
+  provider: {{ $git.provider | quote }}
+  ref:
+    {{- if .ref }}
+    {{- toYaml .ref | nindent 4 }}
+    {{- else }}
+    branch: {{ .targetRevision | default $.Values.targetRevision | quote }}
+    {{- end }}
+  {{- with $git.secretName }}
+  secretRef:
+    name: {{ . | quote }}
+  {{- end }}
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels:
+    env: {{ $environment | quote }}
+spec:
+  interval: {{ $.Values.interval | quote }}
+  releaseName: {{ $name | quote }}
+  suspend: {{ not $.Values.rootSyncPolicy.automated }}
+  chart:
+    spec:
+      chart: {{ printf "./%s" (clean $path) | quote }}
+      sourceRef:
+        kind: GitRepository
+        name: {{ $name | quote }}
+      reconcileStrategy: Revision
+      interval: {{ $.Values.sourceInterval | quote }}
+      valuesFiles:
+        - {{ printf "%s/values.yaml" (clean $path) | quote }}
+        {{- range .valueFiles }}
+        - {{ clean (printf "%s/%s" $path (required "Stack valueFiles must contain a path" .)) | quote }}
+        {{- end }}
+  {{- with .dependsOn }}
+  dependsOn:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  driftDetection:
+    mode: {{ ternary "enabled" "disabled" $.Values.rootSyncPolicy.selfHeal }}
+  install:
+    remediation:
+      retries: {{ $.Values.retry.limit }}
+  upgrade:
+    remediation:
+      retries: {{ $.Values.retry.limit }}
+  values:
+    env: {{ $environment | quote }}
+    syncPolicy:
+      {{- toYaml $.Values.workloadSyncPolicy | nindent 6 }}
+    {{- with $.Values.workloadGit }}
+    git:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+{{- end }}
+{{- end }}
+{{- if not $selected }}{{ fail (printf "Unknown selectedEnvironment: %s" .Values.selectedEnvironment) }}{{ end }}

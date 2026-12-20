@@ -1,0 +1,5 @@
+# Optional values for the fluxcd-web release. Provision the config Secret first.
+web:
+  configSecretName: flux-web-config
+  ingress:
+    enabled: true

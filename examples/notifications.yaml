@@ -1,0 +1,4 @@
+notifications:
+  enabled: true
+  environment: prod
+  secretName: flux-slack-webhook

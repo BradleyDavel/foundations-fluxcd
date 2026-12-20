@@ -1,0 +1,33 @@
+{{- with .Values.notifications }}
+{{- if .enabled }}
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Provider
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+spec:
+  type: slack
+  secretRef:
+    name: {{ required "Set notifications.secretName" .secretName | quote }}
+---
+apiVersion: notification.toolkit.fluxcd.io/v1beta3
+kind: Alert
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+spec:
+  providerRef:
+    name: {{ .name | quote }}
+  eventSeverity: info
+  eventSources:
+    - kind: HelmRelease
+      name: "*"
+      matchLabels:
+        env: {{ .environment | quote }}
+    - kind: GitRepository
+      name: "*"
+      matchLabels:
+        env: {{ .environment | quote }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,36 @@
+env: dev
+preprod: true
+clusterName: ""
+destination:
+  namespace: dev
+  kubeConfig: {}
+sourceInterval: 1m
+interval: 5m
+git:
+  provider: generic
+  secretName: ""
+syncWave: 1
+syncPolicy:
+  automated: true
+  prune: true
+  selfHeal: true
+retry:
+  limit: 2
+# Mock applications. Each environment inventory replaces this list.
+applications:
+  - name: microservice-one
+    repoURL: https://github.com/example-org/microservice-one.git
+    path: deploy/chart
+    targetRevision: develop
+  - name: microservice-two
+    repoURL: https://github.com/example-org/microservice-two.git
+    path: deploy/chart
+    targetRevision: develop
+  - name: worker-one
+    repoURL: https://github.com/example-org/worker-one.git
+    path: deploy/chart
+    targetRevision: develop
+  - name: worker-two
+    repoURL: https://github.com/example-org/worker-two.git
+    path: deploy/chart
+    targetRevision: develop
