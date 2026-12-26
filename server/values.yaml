@@ -1,16 +1,28 @@
 # Flux controllers (community flux2 chart).
+cli:
+  tag: v2.10.2
+
 sourceController:
   create: true
+  tag: v1.10.3
 helmController:
   create: true
+  tag: v1.7.3
 kustomizeController:
   create: true
+  tag: v1.10.3
 notificationController:
   create: true
+  tag: v1.10.2
 imageReflectionController:
   create: false
+  tag: v1.3.1
 imageAutomationController:
   create: false
+  tag: v1.3.1
+sourceWatcher:
+  create: false
+  tag: v2.3.2
 
 # Standalone web UI (Flux Operator chart).
 fullnameOverride: fluxcd-web

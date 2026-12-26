@@ -29,6 +29,8 @@ Each stack is a HelmRelease that installs the apps chart. Each application has a
 
 ## Before you deploy
 
+Flux 2.10 requires Kubernetes 1.35.2+, 1.36.1+, or 1.37.0+. When upgrading from 2.9, review the [Flux upgrade procedure](https://github.com/fluxcd/flux2/discussions/5572), especially notification API migration and object-identity RBAC.
+
 Use Helm, Helmfile and the Helm Diff plugin. Select the target Kubernetes context and run commands from the repository root.
 
 1. Set `repoURL` and choose stacks in [stack/values.yaml](stack/values.yaml). All environments are selected by default. Use `selectedEnvironment` or `region` with per-stack `regions` to filter.
