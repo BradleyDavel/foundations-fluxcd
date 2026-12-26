@@ -1,0 +1,103 @@
+name: Flux runtime and existing web validation
+on:
+  push:
+    branches: ['validation/flux-runtime-web-20261226']
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          curl -fsSLo /tmp/kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  /tmp/kind' | sha256sum -c -
+          sudo install -m 0755 /tmp/kind /usr/local/bin/kind
+          curl -fsSLo /tmp/helm.tar.gz https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz
+          curl -fsSLo /tmp/helm.tar.gz.sha256sum https://get.helm.sh/helm-v3.19.4-linux-amd64.tar.gz.sha256sum
+          (cd /tmp && echo "$(cut -d' ' -f1 helm.tar.gz.sha256sum)  helm.tar.gz" | sha256sum -c -)
+          tar -xzf /tmp/helm.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/linux-amd64/helm /usr/local/bin/helm
+          curl -fsSLo /tmp/helmfile.tar.gz https://github.com/helmfile/helmfile/releases/download/v1.9.0/helmfile_1.9.0_linux_amd64.tar.gz
+          tar -xzf /tmp/helmfile.tar.gz -C /tmp
+          sudo install -m 0755 /tmp/helmfile /usr/local/bin/helmfile
+          kind create cluster --name flux-runtime --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+      - name: Exercise actual Helmfile baseline and candidate
+        run: |
+          set -euxo pipefail
+          git worktree add --detach /tmp/baseline 3082cc9083d5c6b00399f47202bda44c60e6de91
+          git worktree add --detach /tmp/candidate 4dc92275751d5522ae68da79aee9e0111269f505
+          for dir in baseline candidate; do
+            cat >> /tmp/$dir/stack/values.yaml <<'EOF'
+          # Synthetic CI overrides only.
+          repoURL: https://github.com/BradleyDavel/foundations-fluxcd.git
+          targetRevision: validation/flux-runtime-web-20261226
+          selectedEnvironment: dev
+          sourceInterval: 15s
+          interval: 15s
+          EOF
+            python - "$dir" <<'PY'
+          import pathlib, sys, yaml
+          path=pathlib.Path('/tmp')/sys.argv[1]/'stack/values.yaml'
+          data=yaml.safe_load(path.read_text())
+          data['notifications']['enabled']=True
+          data['notifications']['secretName']='fixture-slack'
+          data['notifications']['environment']='dev'
+          path.write_text(yaml.safe_dump(data))
+          PY
+          done
+          kubectl create namespace flux-system
+          kubectl -n flux-system create secret generic fixture-slack --from-literal=address=http://127.0.0.1:9
+          (cd /tmp/baseline && helmfile -l name=fluxcd-web sync --include-needs)
+          (cd /tmp/baseline && helmfile -l name=fluxcd-stack sync)
+          kubectl -n flux-system wait --for=condition=Ready helmrelease/dev-stack --timeout=8m
+          for i in $(seq 1 60); do kubectl -n flux-system get helmrelease dev-fixture && break || sleep 5; done
+          kubectl -n flux-system wait --for=condition=Ready helmrelease/dev-fixture --timeout=8m
+          kubectl -n dev get configmap fixture -o jsonpath='{.data.version}' | grep -Fx 'before'
+          kubectl -n dev get configmap fixture -o jsonpath='{.metadata.uid}' > /tmp/config.uid
+          kubectl -n flux-system get helmrelease dev-fixture -o jsonpath='{.metadata.uid}' > /tmp/release.uid
+          kubectl -n flux-system get alert flux-slack -o jsonpath='{.metadata.uid}' > /tmp/alert.uid
+          kubectl -n flux-system get provider flux-slack -o jsonpath='{.metadata.uid}' > /tmp/provider.uid
+          (cd /tmp/candidate && helmfile -l name=fluxcd-web sync --include-needs)
+          (cd /tmp/candidate && helmfile -l name=fluxcd-stack sync)
+          for pair in helm-controller:v1.7.3 source-controller:v1.10.3 kustomize-controller:v1.10.3 notification-controller:v1.10.2; do
+            name=${pair%:*}; tag=${pair#*:}
+            kubectl -n flux-system rollout status deployment/$name --timeout=5m
+            kubectl -n flux-system get deployment "$name" -o jsonpath='{.spec.template.spec.containers[0].image}' | grep -F ":$tag"
+          done
+          kubectl -n flux-system annotate helmrelease dev-stack reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
+          kubectl -n flux-system annotate helmrelease dev-fixture reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
+          kubectl -n flux-system wait --for=condition=Ready helmrelease/dev-stack helmrelease/dev-fixture --timeout=8m
+          kubectl -n dev get configmap fixture -o jsonpath='{.metadata.uid}' | cmp - /tmp/config.uid
+          kubectl -n flux-system get helmrelease dev-fixture -o jsonpath='{.metadata.uid}' | cmp - /tmp/release.uid
+          kubectl -n flux-system get --raw /apis/notification.toolkit.fluxcd.io/v1/namespaces/flux-system/alerts/flux-slack | jq -j .metadata.uid | cmp - /tmp/alert.uid
+          kubectl -n flux-system get --raw /apis/notification.toolkit.fluxcd.io/v1/namespaces/flux-system/providers/flux-slack | jq -j .metadata.uid | cmp - /tmp/provider.uid
+          kubectl -n dev patch configmap fixture --type merge -p '{"data":{"version":"drifted"}}'
+          kubectl -n flux-system annotate helmrelease dev-fixture reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
+          for i in $(seq 1 60); do
+            if [ "$(kubectl -n dev get configmap fixture -o jsonpath='{.data.version}')" = before ]; then break; fi
+            sleep 5
+          done
+          test "$(kubectl -n dev get configmap fixture -o jsonpath='{.data.version}')" = before
+          kubectl -n flux-system get deploy -o json | jq -e '[.items[].spec.template.spec.containers[].image | select(contains("flux-operator") and contains("0.64.0"))] | length == 1'
+          kubectl -n flux-system get deploy -o json | jq -e '[.items[] | select(.status.availableReplicas != .spec.replicas)] | length == 0'
+          kubectl -n flux-system port-forward svc/fluxcd-web 9080:9080 >/tmp/web.log 2>&1 &
+          PF=$!
+          trap 'kill "$PF" || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9080/api/v1/report -o /tmp/report.json && break; sleep 2; done
+          jq -e 'type == "object"' /tmp/report.json
+          curl -fsS http://127.0.0.1:9080/ -o /tmp/index.html
+          test -s /tmp/index.html
+      - name: Diagnostics
+        if: failure()
+        run: |
+          kubectl -n flux-system get pods,gitrepositories,helmreleases,helmcharts,alerts,providers
+          kubectl -n flux-system get events --sort-by=.metadata.creationTimestamp | tail -80
+          kubectl -n flux-system logs deployment/source-controller --tail=100 || true
+          kubectl -n flux-system logs deployment/helm-controller --tail=100 || true
