@@ -10,7 +10,7 @@ releases:
     namespace: flux-system
     createNamespace: true
     chart: fluxcd-community/flux2
-    version: "2.19.1"
+    version: "2.20.0"
     values:
       - server/values.yaml
       # - examples/oidc-resources.yaml

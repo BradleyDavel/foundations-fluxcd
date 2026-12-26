@@ -1,7 +1,7 @@
 {{- with .Values.notifications }}
 {{- if .enabled }}
 ---
-apiVersion: notification.toolkit.fluxcd.io/v1beta3
+apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Provider
 metadata:
   name: {{ .name | quote }}
@@ -11,7 +11,7 @@ spec:
   secretRef:
     name: {{ required "Set notifications.secretName" .secretName | quote }}
 ---
-apiVersion: notification.toolkit.fluxcd.io/v1beta3
+apiVersion: notification.toolkit.fluxcd.io/v1
 kind: Alert
 metadata:
   name: {{ .name | quote }}
