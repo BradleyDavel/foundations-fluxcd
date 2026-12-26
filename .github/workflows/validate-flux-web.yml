@@ -84,6 +84,11 @@ jobs:
           jq -e 'type == "object"' "$RUNNER_TEMP/report.json"
           jq -n '{owner:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",namespace:"web-fixture",name:"checker"},objects:[{apiVersion:"v1",kind:"ConfigMap",namespace:"web-fixture",name:"visible"},{apiVersion:"v1",kind:"ConfigMap",namespace:"web-other",name:"hidden"}],statusOnly:true}' | curl -fsS http://127.0.0.1:9080/api/v1/inventory/objects -H 'Content-Type: application/json' -d @- > "$RUNNER_TEMP/result.json"
           jq '[.objects[]|{name,status,error}]' "$RUNNER_TEMP/result.json"
+          WEB_SA=$(kubectl -n flux-system get deploy fluxcd-web -o jsonpath='{.spec.template.spec.serviceAccountName}')
+          echo "Web ServiceAccount: $WEB_SA"
+          if kubectl auth can-i impersonate serviceaccount/checker -n web-fixture --as="system:serviceaccount:flux-system:$WEB_SA"; then echo "Unexpected: web may impersonate target service account"; else echo "Web lacks service-account impersonation; positive CEL checks fail closed."; fi
+          kubectl -n flux-system get clusterrole fluxcd-web-view -o json | jq '[.rules[]|select(.verbs|index("impersonate"))]'
+          jq -n '{objects:[{apiVersion:"v1",kind:"ConfigMap",namespace:"web-fixture",name:"visible"}],statusOnly:true}' | curl -fsS http://127.0.0.1:9080/api/v1/inventory/objects -H 'Content-Type: application/json' -d @- | jq -e '[.objects[]|select(.name=="visible" and (.error|not))]|length==1'
           jq -e '[.objects[]|select(.name=="visible" and .status=="Current" and (.error|not))]|length==1' "$RUNNER_TEMP/result.json"
           jq -e '[.objects[]|select(.name=="hidden" and .error=="Forbidden" and (.object|not))]|length==1' "$RUNNER_TEMP/result.json"
           echo 'Patched inventory allowed permitted object and denied cross-namespace object under fixture RBAC.'
