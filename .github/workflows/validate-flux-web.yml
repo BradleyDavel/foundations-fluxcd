@@ -1,0 +1,90 @@
+name: Isolated Flux web upgrade
+on:
+  push:
+    branches: [validation/flux-web-20261226]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install tools and disposable cluster
+        run: |
+          set -euo pipefail
+          command -v helm
+          command -v kubectl
+          command -v kind
+          curl -fsSL https://github.com/helmfile/helmfile/releases/download/v1.9.0/helmfile_1.9.0_linux_amd64.tar.gz | tar -xz -C "$RUNNER_TEMP" helmfile
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+          kind create cluster --wait 120s
+      - name: Verify exact head and Helmfile upgrade
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "3cb8f7b0e40b6a4341db73ef677ed1625d257748"
+          cp helmfile.yaml "$RUNNER_TEMP/candidate.yaml"
+          git show 3082cc9083d5c6b00399f47202bda44c60e6de91:helmfile.yaml > helmfile.yaml
+          helmfile -l name=fluxcd-web template --include-needs > "$RUNNER_TEMP/base.yaml"
+          helmfile -l name=fluxcd-web sync --include-needs
+          kubectl -n flux-system get deploy,svc
+          kubectl -n flux-system get deploy -o json | jq -e '[.items[].spec.template.spec.containers[].image | select(contains("flux-operator") and contains("0.64.0"))] | length == 1'
+          kubectl -n flux-system port-forward svc/fluxcd-web 9080:9080 > "$RUNNER_TEMP/pf-baseline.log" 2>&1 &
+          PF=$!
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9080/ -o "$RUNNER_TEMP/baseline.html" && break; sleep 2; done
+          test -s "$RUNNER_TEMP/baseline.html"
+          kill "$PF" || true
+          cp "$RUNNER_TEMP/candidate.yaml" helmfile.yaml
+          git diff --exit-code HEAD^ -- helmfile.yaml
+          helmfile -l name=fluxcd-web template --include-needs > "$RUNNER_TEMP/candidate-render.yaml"
+          helmfile -l name=fluxcd-web sync --include-needs
+          kubectl -n flux-system get deploy -o json | jq -e '[.items[].spec.template.spec.containers[].image | select(contains("flux-operator") and contains("0.64.1"))] | length == 1'
+          kubectl -n flux-system get deploy -o json | jq -e '[.items[] | select(.status.availableReplicas != .spec.replicas)] | length == 0'
+      - name: Verify patched authorization with benign fixtures
+        run: |
+          set -euo pipefail
+          kubectl create namespace web-fixture
+          kubectl create namespace web-other
+          kubectl -n web-fixture create serviceaccount checker
+          kubectl -n web-fixture create role checker --verb=get --resource=configmaps
+          kubectl -n web-fixture create rolebinding checker --role=checker --serviceaccount=web-fixture:checker
+          kubectl -n web-fixture create configmap visible --from-literal=state=ready
+          kubectl -n web-other create configmap hidden --from-literal=state=ready
+          kubectl apply -f - <<'EOF'
+          apiVersion: kustomize.toolkit.fluxcd.io/v1
+          kind: Kustomization
+          metadata:
+            name: checker
+            namespace: web-fixture
+          spec:
+            interval: 10m
+            suspend: true
+            path: ./
+            prune: false
+            sourceRef:
+              kind: GitRepository
+              name: unused
+            serviceAccountName: checker
+            healthCheckExprs:
+              - apiVersion: v1
+                kind: ConfigMap
+                current: "data.state == 'ready'"
+          EOF
+          kubectl auth can-i get configmap/visible -n web-fixture --as=system:serviceaccount:web-fixture:checker
+          if kubectl auth can-i get configmap/hidden -n web-other --as=system:serviceaccount:web-fixture:checker; then exit 1; fi
+          kubectl -n flux-system port-forward svc/fluxcd-web 9080:9080 > "$RUNNER_TEMP/pf-candidate.log" 2>&1 &
+          trap 'kill $! || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9080/ -o "$RUNNER_TEMP/candidate.html" && break; sleep 2; done
+          test -s "$RUNNER_TEMP/candidate.html"
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:9080/api/v1/report -o "$RUNNER_TEMP/report.json" && break; sleep 2; done
+          jq -e 'type == "object"' "$RUNNER_TEMP/report.json"
+          jq -n '{owner:{apiVersion:"kustomize.toolkit.fluxcd.io/v1",kind:"Kustomization",namespace:"web-fixture",name:"checker"},objects:[{apiVersion:"v1",kind:"ConfigMap",namespace:"web-fixture",name:"visible"},{apiVersion:"v1",kind:"ConfigMap",namespace:"web-other",name:"hidden"}],statusOnly:true}' | curl -fsS http://127.0.0.1:9080/api/v1/inventory/objects -H 'Content-Type: application/json' -d @- > "$RUNNER_TEMP/result.json"
+          jq -e '[.objects[]|select(.name=="visible" and .status=="Current" and (.error|not))]|length==1' "$RUNNER_TEMP/result.json"
+          jq -e '[.objects[]|select(.name=="hidden" and .error=="Forbidden" and (.object|not))]|length==1' "$RUNNER_TEMP/result.json"
+          echo 'Patched inventory allowed permitted object and denied cross-namespace object under fixture RBAC.'
+      - name: Diagnostics
+        if: failure()
+        run: kubectl -n flux-system get pods,deploy,svc -o wide
